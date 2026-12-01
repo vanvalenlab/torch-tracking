@@ -18,6 +18,9 @@ notebooks/
 
 # Docs cruft
 doc/_build
+doc/_generated/
+doc/_static/_generated/
+doc/jupyter_execute/
 
 # Claude Code local config and instructions
 .claude/

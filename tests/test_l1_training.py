@@ -374,12 +374,12 @@ def test_the_device_the_caller_names_reaches_the_dataloader_free_trainer(tmp_pat
 
 
 def test_documented_checkpoint_schema_is_the_written_one(tmp_path):
-    """docs.md section 3.5 lists the checkpoint keys; an earlier version of it had drifted."""
+    """doc/training.md lists the checkpoint keys; an earlier version of the list had drifted."""
     import re
     from tests.conftest import REPO_ROOT
 
-    text = (REPO_ROOT / "docs.md").read_text()
-    section = text.split("### 3.5 Checkpoints", 1)[1].split("\n###", 1)[0]
+    text = (REPO_ROOT / "doc" / "training.md").read_text()
+    section = text.split("### Checkpoint contents", 1)[1].split("\n#", 1)[0]
     documented = set(re.findall(r"^\| `(\w+)`(?:, `(\w+)`)? \|", section, re.M))
     documented = {k for pair in documented for k in pair if k}
 
@@ -392,8 +392,7 @@ def test_documented_checkpoint_schema_is_the_written_one(tmp_path):
 def test_every_name_the_training_docs_mention_exists():
     from tests.conftest import REPO_ROOT
 
-    text = (REPO_ROOT / "docs.md").read_text()
-    section = text.split("## 3. Training - `training.py`", 1)[1]
+    section = (REPO_ROOT / "doc" / "training.md").read_text()
     for name in ("run_training", "build_model", "build_parser", "config_from_args", "main",
                  "validate_config", "TrainingConfig", "Trainer"):
         assert name in section and hasattr(training, name), name

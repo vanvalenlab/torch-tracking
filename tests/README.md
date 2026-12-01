@@ -39,7 +39,7 @@ Re-enabling it is a two-line edit documented at the top of that file.
 ## Running them
 
 ```bash
-pip install -e '.[test]'
+pip install -e '.[test]'           # includes the docs tooling: the suite builds the site
 
 pytest                            # everything; L3 skips unless its assets are present
 pytest -m l0                      # pure functions
@@ -57,7 +57,7 @@ Regenerating the fixtures:
 
 ```bash
 python tests/data/make_random_init.py    # rewrite the untrained checkpoint
-python -m tests.data.synthetic_movie     # print a summary of the synthetic movie
+python -m torch_tracking._synthetic_movie   # print a summary of the synthetic movie
 ```
 
 ## Why L3 does not run in CI

@@ -1,13 +1,12 @@
 Model and Datasets
 ==================
 
-Pre-trained model weights for all deepcell models are available on
-[huggingface](https://huggingface.co/).
+Pre-trained model weights for all deepcell models are available from the
+[vanvalenlab organization on huggingface][vvhf].
 
-To access model weights, you will need to [join the vanvalenlab org][vvhf]
-on huggingface.
-Navigate to the linked page and click on the "Request to join this org" button
-in the upper right, which will require you to log in to your huggingface account.
+Access to the weights is gated, but approved automatically: you need a
+[huggingface account](https://huggingface.co/join) and a read token (below), and
+you must accept the license terms.
 
 ```{admonition} Pre-trained model license terms
 :class: attention
@@ -30,8 +29,8 @@ Inquiries regarding commercial licensing should be directed to the
 API Key Usage
 -------------
 
-Once you have successfully joined the [vanvalenlab huggingface org][vvhf], you
-can [create a huggingface token][hf-token] to access model weights.
+Once you have a huggingface account, [create a huggingface token][hf-token] to
+access model weights.
 Navigate to your huggingface account page and select [Access Tokens][hf-create]
 from the sidebar.
 Create a new token with **Read** access, and assign it to the name `HF_TOKEN`
@@ -70,7 +69,8 @@ As of 2026-11-04:
 - The `vanvalenlab` huggingface organization publishes models but
   [no public datasets][vvhf].
 - The `users.deepcell.org` access portal, which previously issued the API keys
-  that `deepcell.datasets` used to fetch DynamicNuclearNet, was deprecated in
+  that `deepcell.datasets` used to fetch the DynamicNuclearNet-tracking and
+  DynamicNuclearNet-segmentation datasets, was deprecated in
   10-2026 and **has since been removed**.
 
 This affects anyone who wants to train the model, reproduce the published

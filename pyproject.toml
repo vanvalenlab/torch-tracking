@@ -70,7 +70,9 @@ email = 'vanvalenlab@gmail.com'
 
 [project.optional-dependencies]
 test = [
-    "pytest"
+    "pytest",
+    # The suite builds the documentation site, so it needs the docs tooling too.
+    "torch-tracking[docs]",
 ]
 docs = [
     "sphinx",

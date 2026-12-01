@@ -1,4 +1,8 @@
-"""A procedurally generated nuclear time-lapse for end-to-end (L2) tests.
+"""A procedurally generated nuclear time-lapse: the L2 test fixture and the example movie.
+
+It serves two roles from one definition: the end-to-end (L2) tests use it, and
+`torch_tracking.example_data.load_example_movie` returns it until a real example movie
+is hosted.
 
 Why synthetic rather than a real excerpt: trained weights are gated on HuggingFace and
 there is currently no route for a new user to obtain DynamicNuclearNet-tracking at all

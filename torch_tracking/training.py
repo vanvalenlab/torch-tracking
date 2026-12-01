@@ -8,6 +8,7 @@ Launch a run with `python -m torch_tracking.training --data-dir <dir>` (or the i
 import argparse
 import dataclasses
 import datetime
+import inspect
 import json
 import math
 import random
@@ -77,8 +78,12 @@ def _setting(default, help, **extra):
 class TrainingConfig:
     """Everything that distinguishes one training run from another.
 
-    Every field is recorded in the run's `config.json`, is read by some code path, and is
-    settable from the command line as `--<field-name>` with underscores as hyphens.
+    Every field is recorded in the run's ``config.json``, is read by some code path, and
+    is settable from the command line as ``--<field-name>``, with underscores as hyphens.
+    Pass it to :func:`run_training`, or to :class:`Trainer` with a model and dataloaders.
+
+    The ``Parameters`` below are generated from each field's own help text, the same
+    text ``torch-tracking-train --help`` prints, so the two cannot disagree.
     """
     data_dir: Optional[str] = _setting(
         None, 'directory holding train_proc.zarr and val_proc.zarr (required)', required=True)
@@ -128,6 +133,53 @@ class TrainingConfig:
         return dataclasses.asdict(self)
 
 
+def _type_name(annotation):
+    """A reader's name for a field's type: `str or None`, `list of float`, `int`."""
+    args = [a for a in typing.get_args(annotation) if a is not type(None)]
+    if typing.get_origin(annotation) is typing.Union:
+        return f"{_type_name(args[0])} or None"
+    if typing.get_origin(annotation) is list:
+        return f"list of {_type_name(args[0])}"
+    return getattr(annotation, "__name__", str(annotation))
+
+
+def _settings_section(config_class):
+    """numpy-style `Parameters` entries for every field, built from the fields' help text."""
+    lines = ["Parameters", "----------"]
+    for f in dataclasses.fields(config_class):
+        help_text = f.metadata.get("help", "")
+        help_text = help_text[:1].upper() + help_text[1:]
+        if f.metadata.get("required"):
+            lines.append(f"{f.name} : {_type_name(f.type)}")
+            lines.append(f"    {help_text}.")
+        else:
+            default = f.default_factory() if f.default_factory is not dataclasses.MISSING else f.default
+            lines.append(f"{f.name} : {_type_name(f.type)}, optional")
+            lines.append(f"    {help_text}. Default is ``{default!r}``.")
+    return "\n".join(lines)
+
+
+_TRAINING_CONFIG_EXAMPLES = """Examples
+--------
+>>> from torch_tracking.training import TrainingConfig
+>>> config = TrainingConfig(data_dir="data", max_epochs=1, device="cpu", num_workers=0)
+>>> config.loss
+'wcce'
+>>> "seed" in config.to_dict()
+True"""
+
+# The docstring is normalized first (Python 3.13+ already strips its indentation at
+# compile time, earlier versions do not), so the appended sections line up with it.
+TrainingConfig.__doc__ = (
+    inspect.cleandoc(TrainingConfig.__doc__)
+    + "\n\n"
+    + _settings_section(TrainingConfig)
+    + "\n\n"
+    + _TRAINING_CONFIG_EXAMPLES
+    + "\n"
+)
+
+
 def validate_config(config):
     """Reject a bad configuration where it is given, naming the value and what is accepted."""
     check_choice('optimizer', config.optimizer, OPTIMIZERS)
@@ -142,19 +194,51 @@ def validate_config(config):
 class Trainer:
     """Trains a tracking model and writes its checkpoints.
 
-    Everything that varies between runs lives in `config`; the constructor takes the model,
-    the two dataloaders and that one configuration object.
+    Everything that varies between runs lives in `config`; the constructor takes the
+    model, the two dataloaders and that one configuration object, and builds its own
+    optimizer and learning-rate schedule from the configuration. Call :meth:`train` to
+    run. :func:`run_training` does all of this from a configuration alone.
 
-    Args:
-        model: the model to train (a `GNNTrackingModel`)
-        train_loader: training DataLoader
-        val_loader: validation DataLoader
-        config: a `TrainingConfig`. Its choices (optimizer, scheduler, loss, precision,
-            stopping metric) are checked here, so a bad value fails at construction.
+    When ``config.log_and_save`` is on, a run writes, beneath
+    ``<config.checkpoint_dir>/<timestamp>/``: ``config.json``, one
+    ``checkpoint_epoch_NNNN.pt`` per completed epoch, ``best_model.pt`` (a copy of the
+    best epoch) and ``training_history.json``.
 
-    A run writes, beneath `<config.checkpoint_dir>/<timestamp>/` (only when
-    `config.log_and_save` is on): `config.json`, one `checkpoint_epoch_NNNN.pt` per completed
-    epoch, `best_model.pt` (a copy of the best epoch), and `training_history.json`.
+    Parameters
+    ----------
+    model : torch.nn.Module
+        The model to train, a :class:`~torch_tracking.model.GNNTrackingModel`.
+    train_loader : torch.utils.data.DataLoader
+        The training dataloader.
+    val_loader : torch.utils.data.DataLoader
+        The validation dataloader.
+    config : TrainingConfig
+        The run's configuration. Its choices (optimizer, scheduler, loss, precision,
+        stopping metric) are checked here, so a bad value fails at construction.
+
+    Raises
+    ------
+    ValueError
+        If the configuration names an optimizer, scheduler, loss, precision or stopping
+        metric that does not exist.
+
+    Examples
+    --------
+    >>> from torch_tracking.loader import create_trk_dataloaders
+    >>> from torch_tracking.model import GNNTrackingModel
+    >>> from torch_tracking.training import Trainer, TrainingConfig
+    >>> config = TrainingConfig(
+    ...     data_dir="data", max_epochs=1, device="cpu", num_workers=0, log_and_save=False,
+    ... )
+    >>> model = GNNTrackingModel(  # the architecture CellTracker loads
+    ...     graph_layer="gat", data_format="channels_last", encoder_dim=64,
+    ...     n_layers=config.n_layers, crop_size=config.crop_size, dropout=config.dropout,
+    ... )
+    >>> train_loader, val_loader, _ = create_trk_dataloaders(
+    ...     train_path="data/train_proc.zarr", val_path="data/val_proc.zarr", num_workers=0,
+    ... )
+    >>> trainer = Trainer(model, train_loader, val_loader, config)
+    >>> trainer.train()
     """
     def __init__(
         self,
@@ -581,7 +665,39 @@ def build_model(config):
 
 
 def run_training(config):
-    """Build the model and dataloaders a configuration describes, train, and return the Trainer."""
+    """Build the model and dataloaders a configuration describes, train, and return the Trainer.
+
+    This is what ``torch-tracking-train`` runs. The model has the architecture
+    :class:`~torch_tracking.tracker.CellTracker` loads, so the resulting
+    ``best_model.pt`` can be passed to ``CellTracker(checkpoint_path=...)``. The run is
+    seeded before the model is built, so a recorded ``seed`` repeats it exactly on CPU.
+
+    Parameters
+    ----------
+    config : TrainingConfig
+        The run's configuration. ``config.data_dir`` must name a directory holding
+        ``train_proc.zarr`` and ``val_proc.zarr``. If ``config.seed`` is None, a seed is
+        drawn and written back to it.
+
+    Returns
+    -------
+    Trainer
+        The trainer after training, holding the trained model and the run's history.
+
+    Raises
+    ------
+    ValueError
+        If ``config.data_dir`` is not set, or the configuration names a choice that does
+        not exist.
+
+    Examples
+    --------
+    >>> from torch_tracking.training import TrainingConfig, run_training
+    >>> config = TrainingConfig(
+    ...     data_dir="data", max_epochs=1, device="cpu", num_workers=0, log_and_save=False,
+    ... )
+    >>> trainer = run_training(config)
+    """
     if config.data_dir is None:
         raise ValueError("config.data_dir is required: the directory holding "
                          "train_proc.zarr and val_proc.zarr")

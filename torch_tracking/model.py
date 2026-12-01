@@ -22,45 +22,65 @@ class GNNTrackingModel(nn.Module):
     The number of cells per frame is not a constructor argument: it is read from the input
     at runtime, so it must agree within a batch but not across batches.
 
-    Args:
-        track_length (int): Number of frames in each track sequence
-        n_filters (int): Number of convolutional/GNN filters
-        encoder_dim (int): Dimension of the feature encoders, and of the embeddings they
-            produce. The decoder and the graph layers size themselves from it
-        n_layers (int): Number of GNN layers
-        graph_layer (str): Type of graph layer ('gcn', 'gat', 'gcs')
-        norm_layer (str): Normalization type. Only 'batch' is supported
-        appearance_norm (bool): Whether to normalize input images
-        n_classes (int): Number of tracking classes (default: 3) - different cell,
-            same cell, daughter cell, in that order
-        crop_size (int): Side length of the square appearance crops. Must be a power of
-            two; `appearance_shape` is derived from it as `(crop_size, crop_size, 1)`
-        data_format (str): Must be 'channels_last'. The training branch unpacks a
-            channels-last appearance tensor, so channels-first cannot reach a forward pass
-        dropout (float): Dropout probability used by the encoders and the decoder
+    The published checkpoint, which :class:`~torch_tracking.tracker.CellTracker` loads,
+    was trained with ``graph_layer="gat"``, ``encoder_dim=64``, ``n_layers=2`` and
+    ``crop_size=32``. A checkpoint can only be loaded into a model built with the
+    architecture it was trained with.
 
-    Example:
-        >>> import torch
-        >>> model = GNNTrackingModel(track_length=3, n_layers=2, crop_size=32).eval()
-        >>> appearances = torch.zeros(1, 3, 4, 32, 32, 1)
-        >>> morphologies = torch.zeros(1, 3, 4, 3)
-        >>> centroids = torch.zeros(1, 3, 4, 2)
-        >>> adj_matrices = torch.zeros(1, 3, 4, 4)
-        >>> # Training (returns probabilities, which TrackingLoss requires)
-        >>> with torch.no_grad():
-        ...     probs = model.training_forward(
-        ...         appearances, morphologies, centroids, adj_matrices
-        ...     )
-        >>> tuple(probs.shape)
-        (1, 2, 4, 4, 3)
-        >>> # Inference: three tracks with four frames of history, two new detections
-        >>> with torch.no_grad():
-        ...     probs = model.inference_forward(
-        ...         torch.zeros(1, 4, 3, 64), torch.zeros(1, 4, 3, 2),
-        ...         torch.zeros(1, 1, 2, 64), torch.zeros(1, 1, 2, 2),
-        ...     )
-        >>> tuple(probs.shape)
-        (1, 1, 3, 2, 3)
+    Parameters
+    ----------
+    track_length : int, optional
+        Number of frames in each track sequence. Default is 8.
+    n_filters : int, optional
+        Number of convolutional/GNN filters. Default is 64.
+    encoder_dim : int, optional
+        Dimension of the feature encoders, and of the embeddings they produce. The
+        decoder and the graph layers size themselves from it. Default is 64.
+    n_layers : int, optional
+        Number of GNN layers. Default is 3.
+    graph_layer : str, optional
+        Type of graph layer: ``"gcn"`` (the default), ``"gat"`` or ``"gcs"``.
+    norm_layer : str, optional
+        Normalization type. Only ``"batch"`` (the default) is supported.
+    appearance_norm : bool, optional
+        Whether to normalize input images. Default is True.
+    n_classes : int, optional
+        Number of tracking classes. Default is 3: different cell, same cell, daughter
+        cell, in that order.
+    crop_size : int, optional
+        Side length of the square appearance crops. Must be a power of two; the
+        appearance shape is derived from it as ``(crop_size, crop_size, 1)``. Default
+        is 16.
+    data_format : str, optional
+        Must be ``"channels_last"`` (the default). The training branch unpacks a
+        channels-last appearance tensor, so channels-first cannot reach a forward pass.
+    dropout : float, optional
+        Dropout probability used by the encoders and the decoder. Default is 0.1.
+
+    Examples
+    --------
+    >>> import torch
+    >>> from torch_tracking.model import GNNTrackingModel
+    >>> model = GNNTrackingModel(track_length=3, n_layers=2, crop_size=32).eval()
+    >>> appearances = torch.zeros(1, 3, 4, 32, 32, 1)
+    >>> morphologies = torch.zeros(1, 3, 4, 3)
+    >>> centroids = torch.zeros(1, 3, 4, 2)
+    >>> adj_matrices = torch.zeros(1, 3, 4, 4)
+    >>> # Training (returns probabilities, which TrackingLoss requires)
+    >>> with torch.no_grad():
+    ...     probs = model.training_forward(
+    ...         appearances, morphologies, centroids, adj_matrices
+    ...     )
+    >>> tuple(probs.shape)
+    (1, 2, 4, 4, 3)
+    >>> # Inference: three tracks with four frames of history, two new detections
+    >>> with torch.no_grad():
+    ...     probs = model.inference_forward(
+    ...         torch.zeros(1, 4, 3, 64), torch.zeros(1, 4, 3, 2),
+    ...         torch.zeros(1, 1, 2, 64), torch.zeros(1, 1, 2, 2),
+    ...     )
+    >>> tuple(probs.shape)
+    (1, 1, 3, 2, 3)
     """
     def __init__(
         self,
@@ -300,7 +320,7 @@ class GNNTrackingModel(nn.Module):
         
         Args:
             mode: 'training' or 'inference'
-            *args, **kwargs: Arguments for respective forward method
+            ``*args``, ``**kwargs``: Arguments for respective forward method
         
         Returns:
             Model outputs based on mode

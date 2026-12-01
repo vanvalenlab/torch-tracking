@@ -112,7 +112,7 @@ def write_sidecar(directory, split, mpps):
     """Write the data-source.npz the conversion path requires beside a .trks file.
 
     Only column 2 is read (the per-movie mpp); the rest is padding that mirrors the
-    real file's six-column shape. The layout is documented in docs.md.
+    real file's six-column shape. The layout is documented in doc/data_formats.md.
     """
     rows = np.array(
         [["path", "source", mpp, "Not screened", "6 min", "synthetic"] for mpp in mpps],
@@ -2196,7 +2196,10 @@ def test_birth_and_death_at_or_above_the_maximum_cost_are_rejected(name, value):
         CellTracker(checkpoint_path="not-read-because-validation-comes-first", **{name: value})
 
 
-@pytest.mark.parametrize("name", ["death", "birth", "division", "track_length"])
+@pytest.mark.parametrize(
+    "name",
+    ["death", "birth", "division", "track_length", "distance_threshold", "mpp", "embedding_frames"],
+)
 def test_documented_defaults_match_the_signature(name):
     """Threshold defaults are documented as implemented.
 
@@ -2209,8 +2212,8 @@ def test_documented_defaults_match_the_signature(name):
     from torch_tracking.tracker import CellTracker
 
     doc = inspect.getdoc(CellTracker)
-    # one documented argument runs from "name (" to the next blank line
-    block = re.search(rf"^[ ]+{name} \(.*?(?:\n\n|\Z)", doc, re.S | re.M)
+    # one numpy-style entry runs from "name : type" to the next unindented line
+    block = re.search(rf"^{name} : .*?(?=^\S|\Z)", doc, re.S | re.M)
     assert block, f"`{name}` is not documented in the class docstring"
     documented = re.search(r"Default is ([0-9.]+)", block.group(0))
     assert documented, f"`{name}` documents no default"

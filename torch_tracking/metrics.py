@@ -636,25 +636,59 @@ def calculate_summary_stats(correct_division,
 
 
 class TrackingMetrics:
+    """Score one tracked movie against its ground truth.
+
+    Cells in the two masks are matched by overlap, then divisions are classified and
+    association accuracy and target effectiveness are counted. The counts are in
+    :attr:`stats` as soon as the object is constructed. To score many movies, pool their
+    counts with :func:`~torch_tracking.eval.pooled_metrics` rather than averaging ratios.
+
+    Parameters
+    ----------
+    lineage_gt : dict
+        The ground-truth lineage, keyed by track label (integer or string).
+    y_gt : numpy.ndarray
+        The ground-truth masks, ``(T, H, W, 1)``.
+    lineage_res : dict
+        The tracker's lineage, as ``CellTracker.get_lineage_dict()`` returns it.
+    y_res : numpy.ndarray
+        The tracker's masks, ``CellTracker.y_tracked``.
+    threshold : float, optional
+        Overlap (IoU) a result cell needs with a ground-truth cell to count as the same
+        cell. Default is 1, which suits identical segmentations; for imperfect ones try
+        0.6-0.8.
+    allow_division_shift : bool, optional
+        Count a division as correct if it is off by a single frame. Default is True.
+    verbose : bool, optional
+        Print details of each division classification. Default is False.
+
+    Attributes
+    ----------
+    stats : dict
+        Counts of ``correct_division``, ``mismatch_division`` (right parent, wrong
+        daughters), ``false_positive_division``, ``false_negative_division`` and
+        ``total_divisions``, and the numerators and denominators ``aa_tp``,
+        ``aa_total`` (association accuracy) and ``te_tp``, ``te_total`` (target
+        effectiveness).
+
+    Examples
+    --------
+    Scoring a ground truth against itself finds its one division correctly:
+
+    >>> from torch_tracking.example_data import load_example_movie
+    >>> from torch_tracking.metrics import TrackingMetrics
+    >>> movie = load_example_movie()
+    >>> metrics = TrackingMetrics(movie.lineage, movie.y, movie.lineage, movie.y)
+    >>> metrics.stats["correct_division"], metrics.stats["false_negative_division"]
+    (1, 0)
+    """
+
     def __init__(self,
                  lineage_gt, y_gt,
                  lineage_res, y_res,
                  threshold=1,
                  allow_division_shift=True,
                  verbose=False):
-        """Class to coordinate the benchmarking of a pair of trk files
-
-        Args:
-            lineage_gt (dict): Ground truth lineages
-            linage_res (dict): Predicted lineages
-            y_gt (np.array): Y mask for the ground truth data
-            y_res (np.array): Y mask for the predicted data
-            threshold (optional, float): threshold value for IoU to count as same cell. Default 1.
-                If segmentations are identical, 1 works well.
-                For imperfect segmentations try 0.6-0.8 to get better matching
-            allow_division_shift (optional, bool): Allows divisions to be treated as correct if
-                they are off by a single frame. Default True.
-        """
 
         self.lineage_gt = lineage_gt
         self.lineage_res = lineage_res

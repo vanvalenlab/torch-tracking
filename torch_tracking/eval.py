@@ -64,8 +64,34 @@ def pooled_metrics(df):
     still contributes its counts, because only the count columns are consulted.
 
     Averaging per-movie ratios instead gives a different and wrong answer: on the
-    recorded test split, mean-of-ratios association accuracy is 0.9715 where the
-    pooled value is 0.9728.
+    recorded test split, mean-of-ratios association accuracy is 0.9964 where the
+    pooled value is 0.9940.
+
+    A division whose parent is found but whose daughters are wrong or incomplete (a
+    "mismatch") counts against both precision and recall.
+
+    Parameters
+    ----------
+    df : pandas.DataFrame
+        One row per movie, holding at least the count columns ``evaluate`` writes
+        (``correct_division``, ``mismatch_division``, ``false_positive_division``,
+        ``false_negative_division``, ``aa_tp``, ``aa_total``, ``te_tp``, ``te_total``),
+        for example ``EvaluationResult.per_movie``.
+
+    Returns
+    -------
+    dict
+        ``division_precision``, ``division_recall``, ``division_f1``, ``aa_accuracy``
+        (association accuracy) and ``te_accuracy`` (target effectiveness). A value whose
+        denominator is zero is NaN.
+
+    Examples
+    --------
+    >>> from torch_tracking.eval import evaluate, pooled_metrics
+    >>> result = evaluate("data/best_model.pt", split_dir="data", output_dir=None, progress=False)
+    >>> pooled = pooled_metrics(result.per_movie)
+    >>> sorted(pooled)
+    ['aa_accuracy', 'division_f1', 'division_precision', 'division_recall', 'te_accuracy']
     """
     totals = {column: float(df[column].sum()) for column in COUNT_COLUMNS}
 
@@ -104,13 +130,27 @@ def pooled_metrics(df):
 class EvaluationResult:
     """What an evaluation produced, returned to the caller as well as written.
 
-    Attributes:
-        per_movie: One row per evaluated movie, carrying the counts in
-            ``COUNT_COLUMNS`` plus the per-movie ratio columns.
-        pooled: Pooled division F1, association accuracy and target
-            effectiveness, plus the pooled division precision and recall.
-        results_path: Where the per-movie CSV was written, or ``None`` when no
-            output directory was given.
+    Returned by :func:`evaluate`; there is no need to construct one yourself.
+
+    Parameters
+    ----------
+    per_movie : pandas.DataFrame
+        One row per evaluated movie, carrying the counts in ``COUNT_COLUMNS`` plus the
+        per-movie ratio columns.
+    pooled : dict, optional
+        Pooled division F1, association accuracy and target effectiveness, plus the
+        pooled division precision and recall, as :func:`pooled_metrics` returns them.
+    results_path : Path or None, optional
+        Where the per-movie CSV was written, or None when no output directory was given.
+
+    Examples
+    --------
+    >>> from torch_tracking.eval import evaluate
+    >>> result = evaluate("data/best_model.pt", split_dir="data", output_dir=None, progress=False)
+    >>> len(result.per_movie)  # the split in this example holds two movies
+    2
+    >>> result.results_path is None  # nothing is written when output_dir is None
+    True
     """
 
     per_movie: pd.DataFrame
@@ -155,26 +195,64 @@ def evaluate(
 ):
     """Evaluate a checkpoint against a ground-truth split.
 
-    Args:
-        checkpoint_path: The checkpoint to evaluate. Required; no path is assumed.
-        split_dir: Directory holding ``<split>.zarr`` and ``<split>.json``.
-        split: Split name within ``split_dir``. Defaults to ``'test'``.
-        output_dir: Directory the per-movie CSV is written beneath. Pass ``None``
-            to compute without writing. Defaults to ``'metrics'``.
-        device: Compute device. Defaults to CPU; no GPU is required.
-        division, birth, death, track_length, distance_threshold: Tracking
-            parameters, forwarded to :class:`CellTracker`.
-        threshold: Match threshold for :class:`TrackingMetrics`.
-        write_movies: Write per-movie comparison GIFs beneath ``movies_dir``.
-        movies_dir: Where those GIFs go, created only when ``write_movies``.
-        verbose: Passed through to the tracker.
-        progress: Show a progress bar.
+    Tracks every movie of the split, scores each against its ground truth with
+    :class:`~torch_tracking.metrics.TrackingMetrics`, and pools the counts across movies
+    with :func:`pooled_metrics`. ``python -m torch_tracking.eval`` runs the same thing
+    from the command line.
 
-    Returns:
-        EvaluationResult: the per-movie table and the pooled figures.
+    Parameters
+    ----------
+    checkpoint_path : str or Path
+        The checkpoint file to evaluate. Required; no path is assumed.
+    split_dir : str or Path
+        Directory holding ``<split>.zarr`` and ``<split>.json``, as written by
+        :func:`~torch_tracking.preprocess.convert_trk_to_zarr`.
+    split : str, optional
+        Split name within `split_dir`. Default is ``"test"``.
+    output_dir : str, Path or None, optional
+        Directory the per-movie CSV (``eval_results.csv``) is written beneath. None
+        computes without writing. Default is ``"metrics"``.
+    device : str, optional
+        Compute device. Default is ``"cpu"``; no GPU is required.
+    division : float, optional
+        Forwarded to :class:`~torch_tracking.tracker.CellTracker`. Default is 0.5.
+    birth : float, optional
+        Forwarded to ``CellTracker``. Default is 0.999.
+    death : float, optional
+        Forwarded to ``CellTracker``. Default is 0.999.
+    track_length : int, optional
+        Forwarded to ``CellTracker``. Default is 8.
+    distance_threshold : int, optional
+        Forwarded to ``CellTracker``. Default is 89 (``utils.DISTANCE_THRESHOLD``).
+    threshold : float, optional
+        Overlap (IoU) a result cell needs with a ground-truth cell to be matched to it,
+        passed to ``TrackingMetrics``. Default is 0.8.
+    write_movies : bool, optional
+        Write a comparison GIF per movie beneath `movies_dir`. Default is False.
+    movies_dir : str or Path, optional
+        Where those GIFs go, created only when `write_movies` is on. Default is
+        ``"movies"``.
+    verbose : bool, optional
+        Passed through to the tracker. Default is False.
+    progress : bool, optional
+        Show a progress bar. Default is True.
 
-    Raises:
-        FileNotFoundError: if the split's zarr or lineage JSON is absent.
+    Returns
+    -------
+    EvaluationResult
+        The per-movie table and the pooled figures.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the split's zarr or lineage JSON is absent.
+
+    Examples
+    --------
+    >>> from torch_tracking.eval import evaluate
+    >>> result = evaluate("data/best_model.pt", split_dir="data", output_dir=None, progress=False)
+    >>> sorted(result.pooled)
+    ['aa_accuracy', 'division_f1', 'division_precision', 'division_recall', 'te_accuracy']
     """
     zarr_path, lineage_path = _resolve_split(split_dir, split)
 
@@ -296,18 +374,30 @@ def create_timelapse_gif(im1, im2, output_path='timelapse.gif', fps=10,
                          cmap='gray'):
     """Create a GIF comparing two time-lapse movies side by side.
 
-    Parameters:
-    -----------
+    Typically the tracked masks next to the ground truth, for checking a tracker's output
+    by eye. Prints the path it wrote.
+
+    Parameters
+    ----------
     im1, im2 : numpy.ndarray
-        Time lapse images of shape (T, H, W, C)
-    output_path : str
-        Path to save the output GIF
-    fps : int
-        Frames per second for the GIF
-    titles : tuple
-        Titles for the two subplots
-    cmap : str
-        Colormap to use for display
+        The two movies, each of shape ``(T, H, W, C)`` with the same ``T``.
+    output_path : str or Path, optional
+        Where to write the GIF. Default is ``"timelapse.gif"``.
+    fps : int, optional
+        Frames per second of the GIF. Default is 10.
+    titles : tuple of str, optional
+        Titles for the two panels. Default is ``("Predicted", "True")``.
+    cmap : str, optional
+        Matplotlib colormap for both panels: ``"gray"`` (the default) suits raw images,
+        ``"viridis"`` suits label masks.
+
+    Examples
+    --------
+    >>> from torch_tracking.eval import create_timelapse_gif
+    >>> from torch_tracking.example_data import load_example_movie
+    >>> movie = load_example_movie()
+    >>> create_timelapse_gif(movie.X, movie.y, output_path="example.gif",
+    ...                      titles=("Movie", "Masks"))
     """
     import matplotlib.animation as animation
     import matplotlib.pyplot as plt
