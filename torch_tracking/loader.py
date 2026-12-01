@@ -77,24 +77,69 @@ def get_temporal_adjacency(lineage, start_frame, end_frame, max_cells):
 
 
 class TrkDataset(Dataset):
-    """PyTorch Dataset for .trk format cell tracking data.
-    
-    Loads data from .trk files containing:
-    - X: raw fluorescent nuclear data (B, T, Y, X, C)
-    - y: nuclear segmentation masks (B, T, Y, X, C)
-    - lineages: lineage records with cell id, frames, divisions
-    
-    Args:
-        trk_path (str or Path): Path to .trk file (train.trk, val.trk, etc.)
-        track_length (int): Number of consecutive frames per sample
-        max_cells (int): Maximum number of cells per frame
-        crop_size (int): Size of appearance crops (will be crop_size x crop_size)
-        stride (int): Stride for temporal sampling (1 = every frame)
-        appearance_shape (tuple): Output shape for crops (H, W, C)
-        data_format (str): 'channels_first' or 'channels_last'
-        mode (str): 'training' or 'inference'
-        normalize_images (bool): Whether to normalize raw images
-        distance_threshold (float): Distance for adjacency matrix generation
+    """Training windows drawn from a processed zarr.
+
+    Reads a ``<split>_proc.zarr`` written by
+    :func:`~torch_tracking.preprocess.convert_trk_to_zarr` and serves every window of
+    `track_length` consecutive frames that lies within a movie's non-empty frames. Each
+    sample is a dict of tensors:
+
+    - ``appearances``: the cells' image crops, ``(track_length, N, H, W, 1)``, or with
+      the channel axis moved before the crop axes when `data_format` is
+      ``"channels_first"``
+    - ``morphologies``: area, perimeter and eccentricity, ``(track_length, N, 3)``
+    - ``centroids``: positions in pixels at 0.55 um/px, ``(track_length, N, 2)``
+    - ``adj_matrices``: which cells are within `distance_threshold` of each other in
+      each frame, ``(track_length, N, N)``
+    - ``labels``: the training targets between consecutive frames, built from the
+      lineage, ``(track_length - 1, N, N)``: ``0`` different cell, ``1`` same cell,
+      ``2`` daughter, ``-1`` padding
+
+    ``N`` is the largest number of cells in any frame of the split. The whole split is
+    loaded into RAM, and each dataloader worker holds its own copy.
+
+    Parameters
+    ----------
+    trk_path : str or Path
+        The processed zarr to read, for example ``train_proc.zarr``. Despite the name,
+        this is not a ``.trk`` file.
+    track_length : int, optional
+        Frames per window. Default is 8, the window the zarr is chunked for.
+    stride : int, optional
+        Frames between the starts of consecutive windows. Default is 1.
+    data_format : str, optional
+        ``"channels_first"`` (the default) or ``"channels_last"``: where the channel
+        axis of ``appearances`` goes.
+    distance_threshold : float, optional
+        Radius, in pixels at 0.55 um/px, within which cells are connected in
+        ``adj_matrices``. Default is 89 (``utils.DISTANCE_THRESHOLD``), the value
+        inference uses.
+    augment : bool, optional
+        Rotate and shift each sample at random. Default is True. Use False for
+        validation and test data; :func:`create_trk_dataloaders` does so for them.
+    rotation_range : int, optional
+        Largest rotation, in degrees either way, when `augment` is on. Default is 180.
+    translation_range : float, optional
+        Largest shift of the centroids, in pixels either way, when `augment` is on.
+        Default is 512.
+    truncate_dataset : int or None, optional
+        Use only the first N movies, for quick smoke tests. Default None uses all.
+
+    Raises
+    ------
+    ValueError
+        If the zarr lacks a required array, its movies' resolutions (``mpp``) or its
+        lineages.
+
+    Examples
+    --------
+    >>> from torch_tracking.loader import TrkDataset
+    >>> dataset = TrkDataset("data/val_proc.zarr", augment=False)
+    >>> sample = dataset[0]
+    >>> sorted(sample)
+    ['adj_matrices', 'appearances', 'centroids', 'labels', 'morphologies']
+    >>> sample["labels"].shape[0]
+    7
     """
     def __init__(
         self,
@@ -303,23 +348,52 @@ def create_trk_dataloaders(
     **dataset_kwargs
 ) -> Tuple[DataLoader, ...]:
     
-    """Create dataloaders for .trk format data.
-    
-    Args:
-        train_path: Path to train.trk
-        val_path: Path to val.trk (optional)
-        test_path: Path to test.trk (optional)
-        batch_size: Batch size
-        num_workers: Number of data loading workers
-        track_length: Number of frames per sequence
-        max_cells: Maximum cells per frame
-        crop_size: Size of appearance crops
-        stride: Temporal stride for sampling
-        **dataset_kwargs: Additional arguments for TrkDataset
-    
-    Returns:
-        Tuple of DataLoaders (train_loader, val_loader, test_loader)
-        None for loaders where path not provided
+    """Build the training, validation and test dataloaders from processed zarrs.
+
+    Each loader wraps a :class:`TrkDataset`. The training loader shuffles and augments;
+    the validation and test loaders do neither, so their windows come in a fixed order.
+
+    Parameters
+    ----------
+    train_path : str, Path or None, optional
+        The training split's processed zarr (``train_proc.zarr``), or None for no
+        training loader.
+    val_path : str, Path or None, optional
+        The validation split's processed zarr, or None for no validation loader.
+    test_path : str, Path or None, optional
+        The test split's processed zarr, or None for no test loader.
+    batch_size : int, optional
+        Windows per batch. Default is 4.
+    num_workers : int, optional
+        Worker processes per loader. Default is 4. Each worker holds its own copy of its
+        split in RAM (about 15 GB for the full training split), so lower this on a busy
+        machine.
+    track_length : int, optional
+        Frames per window. Default is 8.
+    stride : int, optional
+        Frames between the starts of consecutive windows. Default is 1.
+    **dataset_kwargs
+        Passed on to every :class:`TrkDataset`, for example ``distance_threshold`` or
+        ``truncate_dataset``.
+
+    Returns
+    -------
+    tuple of (DataLoader or None)
+        ``(train_loader, val_loader, test_loader)``, with None for each split whose path
+        was not given.
+
+    Examples
+    --------
+    >>> from torch_tracking.loader import create_trk_dataloaders
+    >>> train_loader, val_loader, _ = create_trk_dataloaders(
+    ...     train_path="data/train_proc.zarr",
+    ...     val_path="data/val_proc.zarr",
+    ...     batch_size=4,
+    ...     num_workers=0,
+    ... )
+    >>> batch = next(iter(train_loader))
+    >>> sorted(batch)
+    ['adj_matrices', 'appearances', 'centroids', 'labels', 'morphologies']
     """
 
     loaders = []

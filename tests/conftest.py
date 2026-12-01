@@ -77,9 +77,10 @@ def untrained_checkpoint():
 def synthetic_movie():
     """A small procedurally generated movie containing one division.
 
-    Returns a SyntheticMovie with .X, .y and .lineage. Derives from no dataset.
+    Returns a SyntheticMovie with .X, .y and .lineage. Derives from no dataset. It is the
+    same definition the package's example movie uses (`torch_tracking.example_data`).
     """
-    from tests.data.synthetic_movie import make_synthetic_movie
+    from torch_tracking._synthetic_movie import make_synthetic_movie
 
     return make_synthetic_movie()
 

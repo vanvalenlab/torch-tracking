@@ -136,7 +136,8 @@ def _resolutions_from_sidecar(trks_dir, split):
     """Per-movie resolutions from ``data-source.npz`` beside the ``.trks`` file.
 
     The file is keyed by split name; each value is a per-movie metadata array whose third
-    column (index 2) is the movie's resolution in um/px. See ``docs.md``.
+    column (index 2) is the movie's resolution in um/px. See the data formats page of the
+    documentation (``doc/data_formats.md``).
     """
     sidecar = os.path.join(trks_dir, SIDECAR_NAME)
     if not os.path.isfile(sidecar):
@@ -157,15 +158,40 @@ def _resolutions_from_sidecar(trks_dir, split):
 def convert_trk_to_zarr(filename, out_dir=None, track_length=8, mpps=None):
     """Convert a ``.trks`` split to its unprocessed and processed zarrs.
 
-    Writes ``<split>.zarr``, ``<split>_proc.zarr`` and ``<split>.json`` into ``out_dir``,
-    or beside the ``.trks`` file when ``out_dir`` is None. ``out_dir`` must already exist.
+    Writes ``<split>.zarr`` (the raw movies and masks at native resolution, with each
+    movie's ``mpp``), ``<split>_proc.zarr`` (per-cell features, extracted after rescaling
+    each movie to the model's 0.55 um/px, plus the lineages) and ``<split>.json`` (the
+    ground-truth lineages), where ``<split>`` is the archive's name without extension.
 
-    ``track_length`` is the training window the processed zarr is chunked for; it should
-    match the ``track_length`` the dataloader will sample with.
+    Parameters
+    ----------
+    filename : str or Path
+        The ``.trks`` archive to convert, for example ``train.trks``.
+    out_dir : str, Path or None, optional
+        Directory to write into. It must already exist. When None (the default), the
+        outputs are written beside the ``.trks`` file.
+    track_length : int, optional
+        The training window the processed zarr is chunked for, so that reading one
+        window touches at most two chunks. Match the ``track_length`` the dataloader
+        samples with. Default is 8.
+    mpps : sequence of float or None, optional
+        One declared resolution (um/px) per movie in the archive. When None (the
+        default), they are read from the third column of the split's array in a
+        ``data-source.npz`` beside the ``.trks`` file.
 
-    ``mpps`` is one declared resolution (um/px) per movie. When omitted, they are read
-    from ``data-source.npz`` beside the ``.trks`` file; when neither is available,
-    conversion fails rather than assume a resolution.
+    Raises
+    ------
+    ValueError
+        If no resolution is available (neither `mpps` nor ``data-source.npz``), or if
+        `mpps` does not give exactly one value per movie. Conversion never assumes a
+        resolution.
+
+    Examples
+    --------
+    Convert a training archive holding two movies, both imaged at 0.55 um/px:
+
+    >>> from torch_tracking.preprocess import convert_trk_to_zarr
+    >>> convert_trk_to_zarr("data/train.trks", out_dir="data", mpps=[0.55, 0.55])
     """
 
     trks_dir = os.path.dirname(filename)

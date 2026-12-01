@@ -17,58 +17,97 @@ from torch_tracking.utils import get_max_cells, get_image_features, resize, clea
 from torch_tracking.model import GNNTrackingModel
 
 class CellTracker:
-    """
-    Args:
-        checkpoint_path (str, Path or None): Path to the checkpoint *file* holding the
-            model weights, which is handed to `torch.load`. When omitted, the published
-            weights are fetched from HuggingFace into `~/.deepcell/models/` and that file
-            is used. Not a directory: the previous name, `checkpoint_dir`, said it was,
-            and is still accepted with a deprecation warning. Note that
-            `TrainingConfig.checkpoint_dir` is a genuine directory; the two are unrelated.
+    """Track nuclei across the frames of a time-lapse movie.
 
-        device (str, optional): The device used for inference.
-            Default is `cpu`; can also be `cuda` or `mps`.
-            If you have a multi-GPU device, specify using `cuda:<N>` where N is the GPU ID.
-            CPU is the default so that inference needs no GPU.
+    Construct a tracker, give it a movie and its segmentation masks with
+    :meth:`preprocess_movie`, then call :meth:`track_cells`. The tracked masks are in
+    :attr:`y_tracked` and the lineage is returned by :meth:`get_lineage_dict`.
 
+    Parameters
+    ----------
+    checkpoint_path : str, Path or None, optional
+        Path to the checkpoint *file* holding the model weights, which is handed to
+        ``torch.load``. When omitted, the published weights are fetched from HuggingFace
+        into ``~/.deepcell/models/`` and that file is used. If a path is given but no file
+        exists there, the published weights are used instead, so check the path when you
+        mean to use your own checkpoint.
+    device : str or None, optional
+        The device used for inference: ``"cpu"`` (the default, so that inference never
+        needs a GPU), ``"cuda"``, ``"cuda:<N>"`` for GPU number ``N``, or ``"mps"``.
+    distance_threshold : int, optional
+        Radius, in pixels at the model's 0.55 um/px resolution, within which cells are
+        connected in the model's graph. Default is 89 (``utils.DISTANCE_THRESHOLD``),
+        about 49 um. Training, inference and evaluation share this value.
+    death : float, optional
+        The cost of ending a track instead of continuing it. Continuing a track into a
+        cell costs ``1 - P(same cell)``, so a track ends only when no cell is cheaper than
+        this. Higher values make ends rarer. Must be below 1.0, the cost of continuing a
+        track that has already divided. Default is 0.999.
+    birth : float, optional
+        The cost of starting a new track instead of continuing one, on the same scale as
+        `death`. Higher values make births rarer. Must be below 1.0. Default is 0.999.
+    division : float, optional
+        The minimum daughter probability (the model's class 2) at which a newly appeared
+        cell is attributed to a dividing parent. Lower values find more divisions at the
+        cost of more false ones. Default is 0.5.
+    track_length : int, optional
+        The number of frames of each track's history shown to the model, taken from the
+        frames before the one being tracked. A younger track is padded by repeating its
+        most recent frame. Default is 8, the window the training data is built for;
+        change the two together.
+    mpp : float, optional
+        The movie's resolution in microns per pixel. The movie is rescaled by
+        ``mpp / 0.55`` to the resolution the model works at. Default is 0.55. Set it
+        correctly for your microscope: a wrong value changes the scale of every cell the
+        model sees and degrades accuracy.
+    verbose : bool, optional
+        Print progress messages. Default is True.
+    checkpoint_dir : str, Path or None, optional
+        Deprecated alias for `checkpoint_path`, kept so existing code still runs; passing
+        it raises a ``DeprecationWarning``. It always took a file, despite its name.
+        Unrelated to ``TrainingConfig.checkpoint_dir``, which is a directory.
+    embedding_frames : int, optional
+        How many frames are sent to the device at a time when computing cell embeddings.
+        Smaller values use less device memory (peak memory is roughly proportional to
+        it) and give identical results; the only cost is a little speed. Default is 8.
 
-        distance_threshold (int, optional): The distance threshold by which cells are 
-            considered "connected" in the GNN in pixels
-            Default is 89 pixels (`utils.DISTANCE_THRESHOLD`)
+    Attributes
+    ----------
+    X : numpy.ndarray or None
+        The movie, rescaled to the model's resolution. Set by :meth:`preprocess_movie`.
+    y : numpy.ndarray or None
+        The masks, rescaled to the model's resolution and relabeled as tracking
+        proceeds. Set by :meth:`preprocess_movie`.
+    y_tracked : numpy.ndarray or None
+        The tracked masks, at the movie's original resolution: the same integer marks the
+        same cell in every frame. Set by :meth:`track_cells`.
+    tracks : dict
+        Internal record of every track, populated by :meth:`track_cells`. Use
+        :meth:`get_lineage_dict` for the exported form.
+    features : dict or None
+        The per-cell embeddings and centroids computed by :meth:`preprocess_movie`.
+    tracking_model : GNNTrackingModel
+        The model used for inference, with the checkpoint's weights loaded.
+    checkpoint_path : str or Path
+        The checkpoint file the weights were loaded from.
 
-            
-        death (float, optional): The cost of ending a track instead of continuing it.
-            Continuing a track into a cell costs 1 - P(same cell), so a track ends when
-            no cell is cheaper than this. Higher values make ends rarer.
-            Must be below 1.0, the cost of continuing a track that has already divided.
-            Default is 0.999
+    Raises
+    ------
+    ValueError
+        If `birth` or `death` is 1.0 or above, if `embedding_frames` is below 1, or if
+        both `checkpoint_path` and `checkpoint_dir` are given.
 
-        birth (float, optional): The cost of starting a new track instead of continuing
-            one, on the same scale as `death`. Higher values make births rarer.
-            Must be below 1.0.
-            Default is 0.999
-
-        division (float, optional): The minimum daughter probability (the model's class 2)
-            at which a newly appeared cell is attributed to a dividing parent.
-            Default is 0.5
-
-        track_length (int, optional): The number of frames of each track's history shown
-            to the model, taken from the frames before the one being tracked. A younger
-            track is padded by repeating its most recent frame.
-            Default is 8, the window the training data is built for; change the two
-            together.
-
-        embedding_frames (int, optional): How many frames are sent to the device at a
-            time when computing cell embeddings. Smaller values use less device memory
-            (peak memory is roughly proportional to it) and give identical results; the
-            only cost is a little speed. Default is 8.
-
-        mpp (float, optional): The microns per pixel of the movie, 
-            used to resize the input image to
-            match the input resolution of the model.
-            Default is 0.55 microns per pixel
-
-    Returns: Initialized `CellTracker` object
+    Examples
+    --------
+    >>> from torch_tracking.example_data import load_example_movie
+    >>> from torch_tracking.tracker import CellTracker
+    >>> movie = load_example_movie()
+    >>> tracker = CellTracker(mpp=movie.mpp, verbose=False)
+    >>> tracker.preprocess_movie(movie=movie.X, annotation=movie.y)
+    >>> tracker.track_cells()
+    >>> tracker.y_tracked.shape == movie.y.shape
+    True
+    >>> lineage = tracker.get_lineage_dict()
     """
     def __init__(
         self,
@@ -260,22 +299,38 @@ class CellTracker:
         torch.cuda.empty_cache()
         
     def _clean_labels(self, annotation):
+        """Store a copy of `annotation` as `self.y`, with every cell given a unique label.
+
+        `clean_up_annotations` relabels each frame so that no label is shared by two
+        cells anywhere in the movie. Without this, two unrelated cells that happen to
+        carry the same label in different frames would collide in the tracker's lookups.
+        """
         self.y = copy.copy(annotation)
         self.y = clean_up_annotations(self.y)
     
     def _get_frame(self, tensor: np.ndarray, frame: int) -> np.ndarray:
-        """Helper to fetch a frame from tensor based on data_format."""
+        """Return one frame of a time-first array (frames on axis 0)."""
         return tensor[frame]
     
     def _get_cells_in_frame(self, frame: int) -> list:
-        """Get all cell labels in the given frame."""
+        """Return the labels of the cells in a frame, without the background label 0."""
         cells = np.unique(self._get_frame(self.y, frame))
         cells = np.delete(cells, np.where(cells == 0))  # remove background
         return cells.tolist()
     
     def _extract_features(self) -> Tuple[np.ndarray, ...]:
         """Extract appearance, morphology, centroid, and adjacency features.
-        
+
+        For every frame, `get_image_features` gives each cell's appearance crop, its
+        morphology (area, perimeter, eccentricity) and its centroid. The adjacency matrix
+        connects cells closer than `distance_threshold`, by the rule the training
+        dataloader also uses (`utils.spatial_adjacency`), which never connects padding.
+
+        Every frame is padded with zeros to the largest number of cells in any frame, so
+        the arrays keep one shape for the whole movie. This also builds `id_to_idx` and
+        `idx_to_id`, which translate between a cell's label in a frame and its position
+        in these padded arrays; the rest of tracking relies on them.
+
         Returns:
             adj_matrices: (T, max_cells, max_cells) normalized adjacency matrices
             appearances: (T, max_cells, H, W, C) appearance crops
@@ -343,6 +398,10 @@ class CellTracker:
         next slice starts. Each frame's embedding depends on that frame alone (the model
         is in eval mode), so the slicing changes memory use but not the values.
 
+        The embeddings are computed once, here, for the whole movie, and reused at every
+        frame of tracking: per frame, the model is only asked to score tracks against
+        cells (`inference_forward`), never to re-embed the history.
+
         Args:
             appearances: (B, T, N, H, W, C) appearance features
             morphologies: (B, T, N, 3) morphology features
@@ -375,13 +434,13 @@ class CellTracker:
             )
     
     def _get_feature(self, frame: int, cell_id: int, feature_name: str = 'embedding') -> np.ndarray:
-        """Get feature for a specific cell in a frame."""
+        """Return one cell's `embedding` or `centroid`, found through `id_to_idx`."""
         self._validate_feature_name(feature_name)
         cell_idx = self.id_to_idx[(frame, cell_id)]
         return self.features[feature_name][frame, cell_idx, :]
     
     def _get_frame_features(self, frame: int, feature_name: str = 'embedding') -> Dict[int, np.ndarray]:
-        """Get features for all cells in a frame."""
+        """Return {cell label: feature} for every cell in a frame, through `id_to_idx`."""
         self._validate_feature_name(feature_name)
         
         cells_in_frame = self._get_cells_in_frame(frame)
@@ -397,6 +456,12 @@ class CellTracker:
         This is the only place track numbers are assigned: the next number is one more
         than the highest in use, so numbers run 0, 1, 2, ... and are never reused.
         Callers take the number from the return value rather than deriving it again.
+
+        The track's exported label is its number plus one (0 is background). The new
+        entry holds `label`, `frames`, `frame_labels`, `daughters`, `capped`,
+        `frame_div`, `parent`, `embedding` and `centroid`. The cell's relabeling, from
+        `old_label` to the track's label, is recorded in `relabel_map`; the masks
+        themselves are relabeled once, at the end of `track_cells`.
         """
         track_id = max(self.tracks) + 1 if self.tracks else 0
         new_label = track_id + 1
@@ -422,7 +487,7 @@ class CellTracker:
         return track_id
 
     def _initialize_tracks(self):
-        """Initialize tracks from first frame."""
+        """Start one track for each cell in frame 0. Every later frame links to these."""
         frame = 0
         cell_ids = self._get_cells_in_frame(frame)
         
@@ -435,7 +500,11 @@ class CellTracker:
         feature_name: str = 'embedding'
     ) -> Dict[int, np.ndarray]:
         """Get feature history for all active tracks.
-        
+
+        Each track contributes its most recent `track_length` frames before
+        `before_frame`. A younger track is padded by repeating its most recent frame, so
+        every history has the same length.
+
         Args:
             before_frame: Only include frames before this
             feature_name: Which feature to fetch
@@ -488,6 +557,17 @@ class CellTracker:
         │                  │  tracks)    │
         └──────────────────┴─────────────┘
         
+        Lower cost means more likely to be chosen. The four parts:
+
+        - Assignment (top left): the model's linking cost for each track and cell.
+        - Death (top right): `self.death` on the diagonal, 1.0 elsewhere, so a track
+          can end rather than be forced onto a cell.
+        - Birth (bottom left): `self.birth` on the diagonal, 1.0 elsewhere, so a cell
+          can start a new track.
+        - Mordor (bottom right): the transpose of the assignment block, a standard
+          device that keeps the square problem solvable. No real assignment is ever made
+          in it.
+
         Args:
             assignment_matrix: (num_tracks, num_cells) linking costs
         
@@ -521,7 +601,13 @@ class CellTracker:
     @torch.no_grad()
     def _get_cost_matrix(self, frame: int) -> Tuple[np.ndarray, Dict]:
         """Build cost matrix for assigning cells in current frame.
-        
+
+        Scores every track's history against every cell of `frame` with the model's
+        `inference_forward`, which returns three class probabilities per pair. The
+        linking cost is `1 - P(same cell)`, class 1. A capped track (one that has already
+        divided) costs 1.0 to every cell, so it is never continued. The result is wrapped
+        into the full matrix by `_build_cost_matrix`.
+
         Args:
             frame: Current frame index
         
@@ -602,7 +688,17 @@ class CellTracker:
     
     def _update_tracks(self, assignments: np.ndarray, frame: int, predictions: Dict):
         """Update tracks based on LAP solution.
-        
+
+        A cell assigned to an existing track's row is appended to that track. A cell
+        assigned to a birth row starts a new track, and `_get_parent` then asks whether
+        it is a daughter of a dividing track.
+
+        After all assignments, every track with daughters is capped (it has divided). If
+        the solver also continued a capped parent into a cell of this frame, that cell is
+        moved into a new daughter track of its own. A parent may have more than two
+        daughters: multipolar divisions occur in the data. If moving the cell would
+        leave the parent with no frames, this raises rather than leave an empty track.
+
         Args:
             assignments: (K, 2) array of (row, cell_idx) assignments, where row indexes
                 the cost matrix. Rows below len(predictions['track_ids']) are existing
@@ -725,7 +821,12 @@ class CellTracker:
 
     def _get_parent(self, frame: int, cell_id: int, predictions: Dict) -> Optional[int]:
         """Find parent track for a cell (division detection).
-        
+
+        Among the tracks that have not already divided, return the one whose daughter
+        probability (class 2) for this cell is highest, if it exceeds `self.division`.
+        A track that begins in this same frame is never chosen, so a newly appeared
+        sibling cannot be named its sister's parent.
+
         Args:
             frame: Frame where cell appears
             cell_id: Cell label in frame
@@ -763,7 +864,11 @@ class CellTracker:
         return parent_id
     
     def _track_frame(self, frame: int):
-        """Track cells in a single frame."""        
+        """Track one frame: build the cost matrix, solve it, and update the tracks.
+
+        The assignment is solved with `scipy.optimize.linear_sum_assignment` (the
+        Hungarian algorithm), which picks the pairing with the lowest total cost.
+        """
         # Get cost matrix and predictions
         cost_matrix, predictions = self._get_cost_matrix(frame)
         
@@ -791,7 +896,11 @@ class CellTracker:
         self.y_original = self._apply_relabel_map(self.y_original)
 
     def _track_review_dict(self) -> Dict:
-        """Create dictionary for review/export."""
+        """Package the tracks, `X`, `y` and `y_tracked` into one dict, for inspection.
+
+        Track numbers in `daughters` and `parent` are shifted to exported labels (number
+        plus one). Used by the evaluation harness to write comparison GIFs.
+        """
         def process(key, track_item):
             if track_item is None:
                 return track_item

@@ -36,7 +36,11 @@ any code change — a confusing failure with no real cause.
 The real weights remain gated and referenced by revision and hash only; see
 `metrics/PROVENANCE.md` and `doc/model_access.md`.
 
-## `synthetic_movie.py` — a procedurally generated time-lapse
+## The synthetic movie — a procedurally generated time-lapse
+
+It lives in the package, at `torch_tracking/_synthetic_movie.py`, because it is also the
+package's example movie (`torch_tracking.example_data.load_example_movie`). One
+definition serves both, so the example and this fixture cannot diverge.
 
 Four elliptical nuclei drifting across a 160×160 field over 10 frames, one of which
 divides at frame 5. No RNG is involved, so it is byte-identical on every run and every

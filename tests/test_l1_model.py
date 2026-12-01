@@ -1008,7 +1008,11 @@ def test_device_defaults_to_cpu(untrained_checkpoint):
     )
 
     assert tracker.device == "cpu"
-    assert "Default is `cpu`" in CellTracker.__doc__
+    import inspect
+    import re
+
+    entry = re.search(r"^device : .*?(?=^\S|\Z)", inspect.getdoc(CellTracker), re.S | re.M)
+    assert entry and '``"cpu"`` (the default' in entry.group(0)
 
 
 # --------------------------------------------------------------------------------------

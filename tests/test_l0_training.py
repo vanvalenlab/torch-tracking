@@ -197,7 +197,7 @@ def test_unknown_selection_metric_lists_the_available_ones():
 
 def test_default_selection_is_validation_loss():
     """The default is minimized validation loss. Selecting by another metric was measured
-    to recover no accuracy beyond noise (docs.md section 3.6), and changing the default
+    to recover no accuracy beyond noise (doc/training.md, Known limits), and changing the default
     would change which checkpoint every run selects."""
     assert _cfg().stopping_metric == "loss"
     assert metric_direction(_cfg().stopping_metric) == "min"
@@ -337,38 +337,52 @@ def test_console_entry_point_is_declared_and_resolves():
 # --------------------------------------------------------------------------- documentation
 
 
-def _readme_settings_rows():
-    text = (REPO_ROOT / "README.md").read_text()
-    section = text.split("### Training Settings", 1)[1].split("\n###", 1)[0].split("\n---", 1)[0]
-    rows = {}
+def _documented_settings():
+    """{name: (stated default or None if required)} from TrainingConfig's docstring.
+
+    The settings list lives there - the single home the training page links to.
+    """
+    import inspect
+
+    doc = inspect.getdoc(TrainingConfig)
+    section = doc.split("Parameters\n----------\n", 1)[1].split("\n\n", 1)[0]
+    settings, name = {}, None
     for line in section.splitlines():
-        match = re.match(r"\| `(\w+)` \(`--([\w-]+)`\) \| (.+?) \| (.+) \|$", line)
-        if match:
-            rows[match.group(1)] = (match.group(2), match.group(3))
-    return rows
+        if line and not line[0].isspace():
+            name = line.split(" : ", 1)[0]
+            settings[name] = None
+        else:
+            match = re.search(r"Default is ``(.+?)``\.$", line)
+            if match:
+                settings[name] = match.group(1)
+    return settings
 
 
-def test_readme_settings_table_matches_the_configuration_exactly():
+def test_documented_settings_match_the_configuration_exactly():
     """An earlier README listed optimizers and a default that did not exist."""
-    rows = _readme_settings_rows()
+    documented = _documented_settings()
     fields = {f.name: f for f in dataclasses.fields(TrainingConfig)}
-    assert set(rows) == set(fields), "README settings table and TrainingConfig disagree"
-    for name, (flag, default) in rows.items():
-        assert flag == name.replace("_", "-")
+    assert set(documented) == set(fields), "documented settings and TrainingConfig disagree"
+    flags = {a.dest: a.option_strings for a in training.build_parser()._actions}
+    for name, default in documented.items():
+        assert f"--{name.replace('_', '-')}" in flags[name], f"{name} has no matching flag"
         f = fields[name]
         if f.metadata.get("required"):
-            assert default == "*required*"
+            assert default is None, name
         else:
             actual = f.default_factory() if f.default_factory is not dataclasses.MISSING else f.default
-            assert default == f"`{actual!r}`".replace("'", '"'), name
+            assert default == repr(actual), name
 
 
 def test_documented_choices_are_the_implemented_ones():
-    readme = (REPO_ROOT / "README.md").read_text()
+    import inspect
+
+    doc = inspect.getdoc(TrainingConfig)
+    page = (REPO_ROOT / "doc" / "training.md").read_text()
     for name in (*OPTIMIZERS, *SCHEDULERS, *LOSSES, *PRECISIONS):
-        assert name in readme, f"{name} is accepted but undocumented"
+        assert name in doc, f"{name} is accepted but undocumented"
     for gone in ('"adam"', '"sgd"', "caliban"):
-        assert gone not in readme.split("## Training", 1)[1].split("## Inference", 1)[0]
+        assert gone not in doc and gone not in page, f"{gone} is documented but not accepted"
 
 
 def test_trainer_docstring_describes_the_constructor_it_has():
@@ -378,9 +392,9 @@ def test_trainer_docstring_describes_the_constructor_it_has():
     params = [p for p in inspect.signature(training.Trainer.__init__).parameters if p != "self"]
     doc = training.Trainer.__doc__
     for name in params:
-        assert re.search(rf"^\s+{name}:", doc, re.M), f"docstring does not describe `{name}`"
-    for stale in ("loss_fn:", "gradient_clip:", "optimizer:", "scheduler:"):
-        assert not re.search(rf"^\s+{stale}", doc, re.M), f"docstring still lists {stale}"
+        assert re.search(rf"^\s*{name} :", doc, re.M), f"docstring does not describe `{name}`"
+    for stale in ("loss_fn", "gradient_clip", "optimizer", "scheduler"):
+        assert not re.search(rf"^\s*{stale} :", doc, re.M), f"docstring still lists {stale}"
 
 
 # --------------------------------------------------------------------------- the loss scale

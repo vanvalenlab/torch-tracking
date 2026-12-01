@@ -48,15 +48,61 @@ def sweep(
 ):
     """Evaluate a checkpoint across a grid of postprocessing thresholds.
 
-    Args and behavior mirror :func:`torch_tracking.eval.evaluate`, except that the
-    results carry one row per (movie, parameter combination) and are written to
-    ``postprocess_sweep.csv``.
+    Behaves like :func:`torch_tracking.eval.evaluate`, run once for every combination of
+    the three threshold grids. The results carry one row per (movie, combination) and
+    are written to ``postprocess_sweep.csv``. Use it to choose `division`, the most
+    influential threshold, on a held-out split. ``python -m torch_tracking.eval_sweep``
+    runs the same thing from the command line.
 
-    Returns:
-        pandas.DataFrame: the per-combination results.
+    Parameters
+    ----------
+    checkpoint_path : str or Path
+        The checkpoint file to evaluate.
+    split_dir : str or Path
+        Directory holding ``<split>.zarr`` and ``<split>.json``.
+    split : str, optional
+        Split name within `split_dir`. Default is ``"test"``.
+    output_dir : str, Path or None, optional
+        Directory ``postprocess_sweep.csv`` is written beneath. None computes without
+        writing. Default is ``"metrics"``.
+    device : str, optional
+        Compute device. Default is ``"cpu"``.
+    division_sweep : sequence of float, optional
+        Values of ``CellTracker``'s `division` to try. Default is
+        ``(0.3, 0.4, 0.5, 0.6, 0.7, 0.8)``.
+    birth_sweep : sequence of float, optional
+        Values of `birth` to try. Default is ``(0.999,)``.
+    death_sweep : sequence of float, optional
+        Values of `death` to try. Default is ``(0.999,)``.
+    track_length : int, optional
+        Forwarded to ``CellTracker``. Default is 8.
+    distance_threshold : int, optional
+        Forwarded to ``CellTracker``. Default is 89 (``utils.DISTANCE_THRESHOLD``).
+    threshold : float, optional
+        Overlap (IoU) needed to match a result cell to a ground-truth cell, passed to
+        ``TrackingMetrics``. Default is 0.8.
+    verbose : bool, optional
+        Passed through to the tracker. Default is False.
+    progress : bool, optional
+        Show a progress bar. Default is True.
 
-    Raises:
-        FileNotFoundError: if the split's zarr or lineage JSON is absent.
+    Returns
+    -------
+    pandas.DataFrame
+        The per-movie, per-combination results.
+
+    Raises
+    ------
+    FileNotFoundError
+        If the split's zarr or lineage JSON is absent.
+
+    Examples
+    --------
+    >>> from torch_tracking.eval_sweep import sweep
+    >>> results = sweep("data/best_model.pt", split_dir="data", output_dir=None,
+    ...                 division_sweep=(0.4, 0.5), progress=False)
+    >>> len(results)  # two movies, two division values
+    4
     """
     zarr_path, lineage_path = _resolve_split(split_dir, split)
 
